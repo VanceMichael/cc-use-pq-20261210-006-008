@@ -36,6 +36,22 @@ try {
   await writeFile(next,late);
   await command('issue',[reg,order,audit,first,next]);
   await command('handoff',[dispatch,'gallery-desk',audit]);
+  const splitOrder=join(folder,'split-order.json');
+  const splitAudit=join(folder,'split.bca');
+  const combined=join(folder,'combined.bcd');
+  const credential=join(folder,'handover.bch');
+  await writeFile(splitOrder,JSON.stringify({...work,id:'order-split',
+    windows:[{tag:'first-half',start:100,end:140},{tag:'second-half',start:140,end:170}]}));
+  await command('issue',[reg,splitOrder,splitAudit,first,next]);
+  await command('handoff',[combined,'gallery-desk',audit,'gallery-desk',splitAudit]);
+  const recon=await command('reconcile',[combined,'gallery-desk','100','170']) as {agreed:{counts:number|null}[];pending:unknown[]};
+  assert.equal(recon.agreed.length,1);
+  assert.equal(recon.agreed[0]?.counts,35);
+  assert.deepEqual(recon.pending,[]);
+  await command('handover',[combined,'gallery-desk','100','170',credential]);
+  const explained=await command('explain',[credential]) as {verified:boolean;agreed:{counts:number|null}[]};
+  assert.equal(explained.verified,true);
+  assert.equal(explained.agreed[0]?.counts,35);
   const proof=openAudit(await readFile(audit));
   assert.equal(proof.report.reviewed[0]?.verifiedCounts,35);
   await rm(first);
@@ -45,7 +61,8 @@ try {
   assert.deepEqual(receipt.audited[0]?.range.windows[0]?.segments.map(row=>row.counts),[20,15]);
   console.log(JSON.stringify({partialCounts:partial.reviewed[0]?.verifiedCounts,
     verifiedCounts:proof.report.reviewed[0]?.verifiedCounts,
-    receivedCoveredTicks:receipt.audited[0]?.range.verified,damagedParts:inventory.physical.damagedParts}));
+    receivedCoveredTicks:receipt.audited[0]?.range.verified,damagedParts:inventory.physical.damagedParts,
+    handedOverCounts:explained.agreed[0]?.counts}));
 } finally {
   await rm(folder,{recursive:true,force:true});
 }

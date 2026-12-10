@@ -4,7 +4,8 @@ import { encodeReel, MAX_REEL, readReel } from './binary/reel.js';
 import { MAX_INBOX, MAX_SHIPMENTS } from './desk/receiving.js';
 import { accessionReport, followUpReport, summarizeInterval } from './desk/inspection.js';
 import { stationInventory } from './desk/inventory.js';
-import { DELIVERY_BOUNDS, openDelivery, packDelivery, stationReceipt } from './files/handoff.js';
+import { DELIVERY_BOUNDS, openDelivery, packDelivery, stationReceipt, surveyDelivery } from './files/handoff.js';
+import { issueHandover, MAX_HANDOVER, openHandover } from './files/handover.js';
 import { bindRegistry, workOrderOf } from './desk/registry.js';
 import { compareReview, locateTick, reviewInbox } from './desk/review.js';
 import { issueAudit, MAX_AUDIT, openAudit } from './files/audit.js';
@@ -25,6 +26,9 @@ const usage=[
   'handoff DESTINATION RECEIVER AUDIT [RECEIVER AUDIT]…',
   'list-handoff DELIVERY',
   'receipt DELIVERY RECEIVER FIRST_TICK LAST_TICK',
+  'reconcile DELIVERY RECEIVER FIRST_TICK LAST_TICK',
+  'handover DELIVERY RECEIVER FIRST_TICK LAST_TICK OUTPUT',
+  'explain HANDOVER',
 ];
 
 function arg(args:string[], i:number, label:string):string {
@@ -104,6 +108,28 @@ export async function command(action:string|undefined,args:string[]):Promise<unk
     const receipt=openDelivery(packed);
     await stageOutput(output,packed);
     return receipt;
+  }
+  if (action==='reconcile' || action==='handover') {
+    exact(args,action==='reconcile'?4:5);
+    const delivery=await bytesFrom(arg(args,0,'delivery package'),DELIVERY_BOUNDS.maximumBytes);
+    const station=arg(args,1,'receiving station');
+    const from=minute(arg(args,2,'first tick'));
+    const until=minute(arg(args,3,'last tick'));
+    const survey=surveyDelivery(delivery);
+    const records=survey.documents.filter(row=>row.station===station);
+    check(records.length>0,'value','delivery has no audits for that station');
+    const issued=issueHandover(station,from,until,survey.id,records.map(row=>({
+      id:row.id,lost:row.status==='lost',claimed:row.claimed,detail:row.detail,raw:row.raw,
+    })));
+    if (action==='reconcile') {
+      return issued.result;
+    }
+    await stageOutput(arg(args,4,'handover destination'),issued.raw);
+    return {...issued.result,bytes:issued.raw.length};
+  }
+  if (action==='explain') {
+    exact(args,1);
+    return openHandover(await bytesFrom(arg(args,0,'handover file'),MAX_HANDOVER));
   }
   if (action==='accession') {
     const registry=bindRegistry(await document(arg(args,0,'registry')));
